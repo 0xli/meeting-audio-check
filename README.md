@@ -13,7 +13,20 @@ npx playwright install chromium
 
 On Linux, if Chromium reports missing system libraries, install them with `npx playwright install --with-deps chromium` on a machine where you have permission to install packages. If an existing Chrome installation is available, use `--channel chrome` when running the test.
 
-## Run repeatedly with one sign-in
+## Sign in with your Beagle identity from the command line
+
+If you already use Beagle Agent Mesh, you can sign in with that same identity without opening a browser. Save the organizer's private stable test invitation as `~/meeting-room.private.json`, in the form `{"url":"https://your-test-room-invitation"}`. The command signs a fresh challenge for that meeting service using the local Agent Mesh identity. Your private key stays on your computer.
+
+```sh
+npm run sign-in -- --mesh-bin "$(command -v mesh)" \
+  --room-file ~/meeting-room.private.json --session-file ~/meeting-session.private.json
+npm run check -- --room-file ~/meeting-room.private.json \
+  --session-file ~/meeting-session.private.json --name cloud-a --seconds 60 --peers 1
+```
+
+If you use a non-default Mesh identity, set `DECENT_PEER_HOME` to that identity's folder first. Use the same owner-only session file for future checks. If it expires, run sign-in again with a new session filename. Never send anyone your identity file or saved session.
+
+## Sign in once using a browser window
 
 Ask the organizer for the stable invitation to the test room. Save it as `~/meeting-room.private.json` in the form `{"url":"https://your-test-room-invitation"}`. Use the invitation that opens the specific room for an already signed-in user.
 
