@@ -29,7 +29,18 @@ function installAudioProbe() {
   window.RTCPeerConnection = class extends OriginalPeerConnection {
     constructor(...args) {
       super(...args);
-      connections.push(this);
+      const candidates = {};
+      const iceErrors = new Set();
+      this.addEventListener("icecandidate", ({ candidate }) => {
+        if (!candidate || !["host", "srflx", "prflx", "relay"].includes(candidate.type)) return;
+        const transport = ["udp", "tcp"].includes(candidate.protocol) ? candidate.protocol : "unknown";
+        const key = `${candidate.type}/${transport}`;
+        candidates[key] = (candidates[key] ?? 0) + 1;
+      });
+      this.addEventListener("icecandidateerror", ({ errorCode }) => {
+        if (Number.isInteger(errorCode)) iceErrors.add(errorCode);
+      });
+      connections.push({ pc: this, candidates, iceErrors });
     }
   };
 
@@ -74,9 +85,9 @@ function installAudioProbe() {
   }
 
   window.meetingAudioCheck = async () => {
-    const live = connections.map((pc, index) => ({ pc, index }))
+    const live = connections.map((connection, index) => ({ ...connection, index }))
       .filter(({ pc }) => pc.connectionState !== "closed");
-    const paths = await Promise.all(live.map(async ({ pc, index }) => {
+    const paths = await Promise.all(live.map(async ({ pc, index, candidates, iceErrors }) => {
       const report = await pc.getStats().catch(() => new Map());
       const rows = [...report.values()];
       const transport = rows.find((row) => row.selectedCandidatePairId);
@@ -92,6 +103,8 @@ function installAudioProbe() {
         signaling: pc.signalingState,
         hasLocalDescription: Boolean(pc.localDescription),
         hasRemoteDescription: Boolean(pc.remoteDescription),
+        candidates: { ...candidates },
+        iceErrors: [...iceErrors].sort((a, b) => a - b),
         candidate: candidate?.candidateType,
         protocol: candidate?.protocol,
         relayProtocol: candidate?.relayProtocol,
