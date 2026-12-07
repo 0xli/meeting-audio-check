@@ -1,9 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 const usage = `Usage: npm run check -- --join-file PATH [--name NAME] [--seconds 60] [--peers 1] [--channel chrome]
-Use a one-time HTTPS test-room join URL from the organizer, saved as {"url":"..."}.
+       npm run check -- --room-file PATH --session-file PATH [--prepare-session]
+Use a private JSON file containing {"url":"..."}. For repeat tests, use the
+stable room invitation and your own saved browser sign-in.
 Output is newline-delimited JSON. Exit 0 means the local browser sent audio and decoded the requested incoming streams.
 `;
 
@@ -85,6 +88,10 @@ function installAudioProbe() {
         connection: index + 1,
         ice: pc.iceConnectionState,
         state: pc.connectionState,
+        gathering: pc.iceGatheringState,
+        signaling: pc.signalingState,
+        hasLocalDescription: Boolean(pc.localDescription),
+        hasRemoteDescription: Boolean(pc.remoteDescription),
         candidate: candidate?.candidateType,
         protocol: candidate?.protocol,
         relayProtocol: candidate?.relayProtocol,
@@ -104,6 +111,9 @@ async function run() {
   try {
     options = parseArgs({ options: {
       "join-file": { type: "string" },
+      "room-file": { type: "string" },
+      "session-file": { type: "string" },
+      "prepare-session": { type: "boolean" },
       name: { type: "string", default: "CLI audio check" },
       seconds: { type: "string", default: "60" },
       peers: { type: "string", default: "1" },
@@ -114,7 +124,10 @@ async function run() {
       console.log(usage);
       return 0;
     }
-    if (!options["join-file"]) throw new Error("--join-file is required");
+    const oneTime = Boolean(options["join-file"]);
+    const repeat = Boolean(options["room-file"] && options["session-file"]);
+    if (oneTime === repeat || (oneTime && (options["room-file"] || options["session-file"])) ||
+        (options["prepare-session"] && !repeat)) throw new Error("Invalid join mode");
   } catch {
     console.error("Invalid arguments.\n" + usage);
     return 2;
@@ -131,7 +144,7 @@ async function run() {
 
   let url;
   try {
-    const config = JSON.parse(await readFile(options["join-file"], "utf8"));
+    const config = JSON.parse(await readFile(options["join-file"] || options["room-file"], "utf8"));
     url = new URL(config.url);
     if (url.protocol !== "https:" || url.username || url.password) throw new Error();
   } catch {
@@ -143,11 +156,29 @@ async function run() {
   let stage = "launch-chromium";
   try {
     browser = await chromium.launch({
-      headless: true,
+      headless: !options["prepare-session"],
       ...(options.channel ? { channel: options.channel } : {}),
       args: ["--autoplay-policy=no-user-gesture-required"],
     });
-    const page = await browser.newPage();
+    stage = "load-browser-session";
+    const context = await browser.newContext(
+      options["session-file"] && !options["prepare-session"] ? { storageState: options["session-file"] } : {},
+    );
+    const page = await context.newPage();
+    if (options["prepare-session"]) {
+      stage = "save-browser-session";
+      await page.goto(url.origin, { waitUntil: "domcontentloaded", timeout: 30000 });
+      const prompt = createInterface({ input: process.stdin, output: process.stderr });
+      try {
+        await prompt.question("Sign in with your own account in Chromium. Then press Enter here to save the session. ");
+      } finally {
+        prompt.close();
+      }
+      const state = await context.storageState({ indexedDB: true });
+      await writeFile(options["session-file"], JSON.stringify(state), { mode: 0o600, flag: "wx" });
+      log("session-saved");
+      return 0;
+    }
     await page.addInitScript(installAudioProbe);
     stage = "open-meeting";
     const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30000 });

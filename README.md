@@ -13,7 +13,25 @@ npx playwright install chromium
 
 On Linux, if Chromium reports missing system libraries, install them with `npx playwright install --with-deps chromium` on a machine where you have permission to install packages. If an existing Chrome installation is available, use `--channel chrome` when running the test.
 
-## Run
+## Run repeatedly with one sign-in
+
+Ask the organizer for the stable invitation to the test room. Save it as `~/meeting-room.private.json` in the form `{"url":"https://your-test-room-invitation"}`. Use the invitation that opens the specific room for an already signed-in user.
+
+On a computer where you can open a Chromium window, run this once and sign in with your own account. Press Enter in the terminal after you have signed in.
+
+```sh
+npm run check -- --room-file ~/meeting-room.private.json \
+  --session-file ~/meeting-session.private.json --prepare-session
+```
+
+The session file contains account credentials. Keep it owner-only and private. Never put it in Git, a handoff ZIP, or a message. Run the headless check with the same saved session. You can reuse the room link until the organizer removes the room. If your sign-in expires, prepare a new file for your own account.
+
+```sh
+npm run check -- --room-file ~/meeting-room.private.json \
+  --session-file ~/meeting-session.private.json --name cloud-a --seconds 60 --peers 1
+```
+
+## Run with a one-time invitation
 
 1. Ask the meeting organizer for a fresh, one-time join link for the test room. Have them send it privately. Save it in a private local file, for example `~/meeting-join.private.json`, in the format `{"url":"https://your-one-time-test-join-link"}`. Set its permissions to owner-only, for example with `chmod 600 ~/meeting-join.private.json`. Keep it out of Git, shell history, and shared logs.
 2. Have a second test participant join from another machine and speak or run this same checker with their own join link. Start the two checks close together.
@@ -29,4 +47,4 @@ The name labels the report. The organizer sets the name shown in the room when i
 
 The final JSON line reports whether generated microphone audio started, the local browser sent audio packets, and it decoded audio on the requested number of incoming streams. Exit code `0` means those local checks passed. Exit code `1` means the checks did not pass. Exit code `2` means a setup or runtime error occurred. To verify that your cue reached other participants, check their receive results or ask whether they heard it.
 
-The intermediate lines include connection state, direct or relayed candidate type, protocol when available, and packet and energy counters. They omit URLs, credentials, IP addresses and raw signaling. This test covers browser media on the machine where it runs. Its generated source does not test a physical microphone or speaker, or the interactive sign-in flow.
+The intermediate lines include connection and gathering state, whether media descriptions are installed, candidate type, transport when available, and packet and energy counters. They omit URLs, credentials, IP addresses, description content and raw signaling. This test covers browser media on the machine where it runs. Its generated source does not test a physical microphone or speaker, or the interactive sign-in flow.
