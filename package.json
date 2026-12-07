@@ -1,0 +1,10 @@
+{
+  "name": "meeting-audio-check",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "check": "node check.mjs" },
+  "dependencies": { "playwright": "1.65.2" },
+  "license": "MIT"
+}
