@@ -26,6 +26,10 @@ npm run check -- --room-file ~/meeting-room.private.json \
 
 If you use a non-default Mesh identity, set `DECENT_PEER_HOME` to that identity's folder first. Use the same owner-only session file for future checks. If it expires, run sign-in again with a new session filename. Never send anyone your identity file or saved session.
 
+### Optional relay-only check
+
+If the organizer asks you to test a specific TURN route, use a lease issued to your own identity. Save it in an owner-only JSON file with `iceServer` (`urls`, `username`, `credential`) and `expiresAt` (Unix milliseconds). Pass `--relay-file ~/meeting-relay.private.json` alongside your existing `--room-file` and `--session-file`. The checker forces the supplied relay on the meeting origin and reports numeric connection results. Keep the lease file private and leave the flag off to test the service's usual connection settings.
+
 ## Sign in once using a browser window
 
 Ask the organizer for the stable invitation to the test room. Save it as `~/meeting-room.private.json` in the form `{"url":"https://your-test-room-invitation"}`. Use the invitation that opens the specific room for an already signed-in user.

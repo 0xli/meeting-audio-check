@@ -1,10 +1,10 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 const usage = `Usage: npm run check -- --join-file PATH [--name NAME] [--seconds 60] [--peers 1] [--channel chrome]
-       npm run check -- --room-file PATH --session-file PATH [--prepare-session]
+       npm run check -- --room-file PATH --session-file PATH [--prepare-session | --relay-file PATH]
 Use a private JSON file containing {"url":"..."}. For repeat tests, use the
 stable room invitation and your own saved browser sign-in.
 Output is newline-delimited JSON. Exit 0 means the local browser sent audio and decoded the requested incoming streams.
@@ -22,13 +22,33 @@ function log(event, details = {}) {
   console.log(JSON.stringify({ at: new Date().toISOString(), event, ...details }));
 }
 
-function installAudioProbe() {
+async function readRelayLease(path, seconds) {
+  const file = await open(path, "r");
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || (info.mode & 0o077) || info.size > 4096) throw new Error("Unsafe relay file");
+    const { iceServer, expiresAt } = JSON.parse(await file.readFile("utf8"));
+    const { urls, username, credential } = iceServer;
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() + (seconds + 35) * 1000 ||
+        typeof urls !== "string" || !/^turns?:[^\s]+$/i.test(urls) ||
+        typeof username !== "string" || !username || typeof credential !== "string" || !credential) {
+      throw new Error("Invalid relay lease");
+    }
+    return { urls, username, credential };
+  } finally {
+    await file.close();
+  }
+}
+
+function installAudioProbe({ meetingOrigin, relay }) {
   const connections = [];
   const capture = { attempts: 0, running: false };
   const OriginalPeerConnection = window.RTCPeerConnection;
   window.RTCPeerConnection = class extends OriginalPeerConnection {
-    constructor(...args) {
-      super(...args);
+    constructor(config, ...rest) {
+      super(relay && window.location.origin === meetingOrigin
+        ? { ...config, iceServers: [relay], iceTransportPolicy: "relay" }
+        : config, ...rest);
       const candidates = {};
       const iceErrors = new Set();
       this.addEventListener("icecandidate", ({ candidate }) => {
@@ -127,6 +147,7 @@ async function run() {
       "room-file": { type: "string" },
       "session-file": { type: "string" },
       "prepare-session": { type: "boolean" },
+      "relay-file": { type: "string" },
       name: { type: "string", default: "CLI audio check" },
       seconds: { type: "string", default: "60" },
       peers: { type: "string", default: "1" },
@@ -140,7 +161,9 @@ async function run() {
     const oneTime = Boolean(options["join-file"]);
     const repeat = Boolean(options["room-file"] && options["session-file"]);
     if (oneTime === repeat || (oneTime && (options["room-file"] || options["session-file"])) ||
-        (options["prepare-session"] && !repeat)) throw new Error("Invalid join mode");
+        (options["prepare-session"] && !repeat) || (options["relay-file"] && (!repeat || options["prepare-session"]))) {
+      throw new Error("Invalid join mode");
+    }
   } catch {
     console.error("Invalid arguments.\n" + usage);
     return 2;
@@ -166,6 +189,15 @@ async function run() {
   }
 
   let browser;
+  let relay;
+  if (options["relay-file"]) {
+    try {
+      relay = await readRelayLease(options["relay-file"], seconds);
+    } catch {
+      log("error", { stage: "relay-file", reason: "Expected a private TURN lease valid for the whole test" });
+      return 2;
+    }
+  }
   let stage = "launch-chromium";
   try {
     browser = await chromium.launch({
@@ -192,11 +224,15 @@ async function run() {
       log("session-saved");
       return 0;
     }
-    await page.addInitScript(installAudioProbe);
+    await page.addInitScript(installAudioProbe, { meetingOrigin: url.origin, relay });
     stage = "open-meeting";
     const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30000 });
     if (response && !response.ok()) {
       log("error", { stage, status: response.status() });
+      return 2;
+    }
+    if (relay && new URL(page.url()).origin !== url.origin) {
+      log("error", { stage, reason: "Relay-only checks require the room to stay on the invitation origin" });
       return 2;
     }
     log("started", { name: options.name, seconds, expectedIncomingStreams: peers });
